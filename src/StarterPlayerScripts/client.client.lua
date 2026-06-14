@@ -1,8 +1,9 @@
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
-local DynamicTouchButton = require(ReplicatedStorage.TouchGuiButtons.DynamicTouchButton)
+local DynamicTouchButton = require(ReplicatedStorage.DynamicTouchButton)
 
 -- Create
 local ActionButton = DynamicTouchButton.new()
+if not ActionButton then return end
 
 -- Configure core properties
 ActionButton

@@ -12,19 +12,20 @@
 
 	Open Source Project: Feel free to use or modify, just keep credits please.
 ]]
-
+ 
 -- SERVICES
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
 
 local LocalPlayer = Players.LocalPlayer
 local playerGui = LocalPlayer.PlayerGui
 
-local Packages = script.Parent.Packages
+local Packages = script.Packages
 
 -- MODULES
-local Types = require(script.Parent.Types)
+local Types = require(script.Types)
 local Janitor = require(Packages.Janitor)
 local Signal = require(Packages.Signal)
 
@@ -41,6 +42,16 @@ local AlignmentsFrames = {}
 
 local function IsRunningStudio(): boolean
 	return RunService:IsStudio()
+end
+
+local function GetPlayerPlatform() : number
+	if UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled then
+		return 0
+	elseif UserInputService.GamepadEnabled then
+		return 1
+	else
+		return 2
+	end
 end
 
 local function SafeLog(self: DynamicTouchButton, funcName: string, text: string)
@@ -497,7 +508,14 @@ function DynamicTouchButton.get(Name: string): DynamicTouchButton?
 end
 
 -- CREATE BUTTON
-function DynamicTouchButton.new(): DynamicTouchButton
+function DynamicTouchButton.new(): DynamicTouchButton?
+	if GetPlayerPlatform() ~= 0 then
+		if IsRunningStudio() then
+			warn("The dynamic button was not activated because the client input is not compatible with the system.")
+		end
+		return nil
+	end
+
 	local self = setmetatable({}, DynamicTouchButton)
 
 	self.name = ""

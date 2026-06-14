@@ -2,11 +2,9 @@
   "name": "DynamicTouchButton",
   "tree": {
     "$className": "DataModel",
-
     "ReplicatedStorage": {
-      "TouchGuiButtons": {
-        "$className": "Folder",
-        "$path": "src/ReplicatedStorage/TouchGuiButtons",
+      "DynamicTouchButton": {
+        "$path": "src/DynamicTouchButton",
         "Packages": {
           "$path": "Packages"
         }
@@ -17,7 +15,7 @@
       "$className": "StarterPlayer",
       "StarterPlayerScripts": {
         "$className": "StarterPlayerScripts",
-        "$path": "src/StarterPlayer/StarterPlayerScripts"
+        "$path": "src/StarterPlayerScripts"
       }
     }
   }
