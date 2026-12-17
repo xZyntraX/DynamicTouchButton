@@ -18,6 +18,7 @@
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
+local StarterPlayer = game:GetService("StarterPlayer")
 
 local LocalPlayer = Players.LocalPlayer
 local playerGui = LocalPlayer.PlayerGui
@@ -28,6 +29,7 @@ local Packages = script.Packages
 local Types = require(script.Types)
 local Janitor = require(Packages.Janitor)
 local Signal = require(Packages.Signal)
+require(script.Credits)
 
 -- TYPES
 type AlignmentType = Types.AlignmentType
@@ -42,10 +44,26 @@ local GlobalButtons: { DynamicTouchButton } = {}
 local AlignmentsFrames: { [string]: Frame } = {}
 local ActiveInputs: { [InputObject]: DynamicTouchButton } = {}
 local IgnoredInputs: { [InputObject]: boolean } = {}
+local CameraDragInputs: { [InputObject]: boolean } = {}
 
 local jumpJanitor = Janitor.new()
 local jumpEnabled = true
+
+local analogJanitor = Janitor.new()
+local analogEnabled = true
+
 local nativeInputHooked = false
+
+local texturesModes = table.freeze({
+	background = "rbxassetid://14112658774",
+	border = "rbxassetid://6256840888",
+})
+
+local ANALOGS = table.freeze({
+	"DynamicThumbstickFrame",
+	"ThumbstickFrame",
+	"ClassicThumbstickFrame",
+})
 
 -- ENVIRONMENT & LOGGING HELPERS
 local function IsRunningStudio(): boolean
@@ -69,28 +87,6 @@ local function SafeLog(self: DynamicTouchButton, funcName: string, text: string)
 end
 
 -- TOUCHGUI AND ALIGNMENT HELPERS
-local function getTouchContext(useWait: boolean): (GuiObject?, GuiObject?)
-	local touchGui = if useWait
-		then playerGui:WaitForChild("TouchGui", 10)
-		else playerGui:FindFirstChild("TouchGui")
-	if not touchGui then
-		return nil, nil
-	end
-
-	local touchControlFrame = if useWait
-		then touchGui:WaitForChild("TouchControlFrame", 10) :: GuiObject?
-		else touchGui:FindFirstChild("TouchControlFrame") :: GuiObject?
-	if not touchControlFrame then
-		return nil, nil
-	end
-
-	local jumpButton = if useWait
-		then touchControlFrame:WaitForChild("JumpButton", 10) :: GuiObject?
-		else touchControlFrame:FindFirstChild("JumpButton") :: GuiObject?
-
-	return touchControlFrame, jumpButton
-end
-
 local function isPointInsideGui(gui: GuiObject?, pos: Vector3): boolean
 	if not gui or not gui.Visible then
 		return false
@@ -102,6 +98,16 @@ local function isPointInsideGui(gui: GuiObject?, pos: Vector3): boolean
 		and pos.X <= absPos.X + absSize.X
 		and pos.Y >= absPos.Y
 		and pos.Y <= absPos.Y + absSize.Y
+end
+
+local function isPointInsideAnyDynamicButton(pos: Vector3): boolean
+	for _, btn in ipairs(GlobalButtons) do
+		local gui = btn.State and btn.State.Button
+		if gui and isPointInsideGui(gui, pos) then
+			return true
+		end
+	end
+	return false
 end
 
 local function hookNativeTouchControls(touchControlFrame: GuiObject)
@@ -125,12 +131,20 @@ local function hookNativeTouchControls(touchControlFrame: GuiObject)
 			or isPointInsideGui(classicStick, input.Position)
 		then
 			IgnoredInputs[input] = true
+			return
+		end
+
+		if not isPointInsideAnyDynamicButton(input.Position) then
+			CameraDragInputs[input] = true
 		end
 	end)
 
 	UserInputService.InputEnded:Connect(function(input: InputObject)
 		if IgnoredInputs[input] then
 			IgnoredInputs[input] = nil
+		end
+		if CameraDragInputs[input] then
+			CameraDragInputs[input] = nil
 		end
 	end)
 end
@@ -169,7 +183,6 @@ local function ensureAlignmentFrames(touchControlFrame: GuiObject, jumpButton: G
 	customFrame.Name = "Custom"
 	customFrame.BackgroundTransparency = 1
 	customFrame.Size = UDim2.fromScale(1, 1)
-	--customFrame.ClipsDescendants = true
 	customFrame.ZIndex = 11
 
 	-- RIGHT
@@ -242,6 +255,118 @@ local function ensureAlignmentFrames(touchControlFrame: GuiObject, jumpButton: G
 	AlignmentsFrames.StickAbove = stickAbove
 	AlignmentsFrames.StickRight = stickRight
 	AlignmentsFrames.Custom = customFrame
+end
+
+local function getTouchContext(useWait: boolean): (GuiObject?, GuiObject?)
+	local touchGui = if useWait
+		then playerGui:WaitForChild("TouchGui", 10)
+		else playerGui:FindFirstChild("TouchGui")
+	if not touchGui then
+		return nil, nil
+	end
+
+	local touchControlFrame = if useWait
+		then touchGui:WaitForChild("TouchControlFrame", 10) :: GuiObject?
+		else touchGui:FindFirstChild("TouchControlFrame") :: GuiObject?
+	if not touchControlFrame then
+		return nil, nil
+	end
+
+	local jumpButton = if useWait
+		then touchControlFrame:WaitForChild("JumpButton", 10) :: GuiObject?
+		else touchControlFrame:FindFirstChild("JumpButton") :: GuiObject?
+
+	return touchControlFrame, jumpButton
+end
+
+local function getAnalogGuis(touchControlFrame: GuiObject): { GuiObject }
+	local found: { GuiObject } = {}
+	for _, name in ipairs(ANALOGS) do
+		local obj = touchControlFrame:FindFirstChild(name, true)
+		if obj and obj:IsA("GuiObject") then
+			table.insert(found, obj)
+		end
+	end
+	return found
+end
+
+local function isAnalogName(name: string): boolean
+	for _, analogName in ipairs(ANALOGS) do
+		if name == analogName then
+			return true
+		end
+	end
+	return false
+end
+
+local function getCurrentTouchMovementMode(): Enum.TouchMovementMode
+	local devMode = StarterPlayer.DevTouchMovementMode
+	if devMode ~= Enum.DevTouchMovementMode.UserChoice then
+		local mapped = Enum.TouchMovementMode:FromName(devMode.Name)
+		if mapped then
+			return mapped
+		end
+	end
+
+	local ok, mode = pcall(function()
+		return UserSettings().GameSettings.TouchMovementMode
+	end)
+
+	if ok and typeof(mode) == "EnumItem" and mode.EnumType == Enum.TouchMovementMode then
+		if mode == Enum.TouchMovementMode.Default then
+			return Enum.TouchMovementMode.DynamicThumbstick
+		end
+		return mode
+	end
+
+	return Enum.TouchMovementMode.DynamicThumbstick
+end
+
+local function isGuiActiveForMovementMode(gui: GuiObject, mode: Enum.TouchMovementMode): boolean
+	if mode == Enum.TouchMovementMode.Thumbstick then
+		return gui.Name == "ThumbstickFrame" or gui.Name == "ClassicThumbstickFrame"
+	elseif mode == Enum.TouchMovementMode.DynamicThumbstick then
+		return gui.Name == "DynamicThumbstickFrame"
+	end
+	return false
+end
+
+local function bindAnalogLock(gui: GuiObject)
+	if analogEnabled then
+		local mode = getCurrentTouchMovementMode()
+		gui.Visible = isGuiActiveForMovementMode(gui, mode)
+		return
+	end
+
+	gui.Visible = false
+	analogJanitor:Add(
+		gui:GetPropertyChangedSignal("Visible"):Connect(function()
+			if not analogEnabled and gui.Visible then
+				gui.Visible = false
+			end
+		end),
+		"Disconnect"
+	)
+end
+
+local function applyAnalogState(touchControlFrame: GuiObject?)
+	analogJanitor:Cleanup()
+	if not touchControlFrame then
+		return
+	end
+
+	for _, stickGui in ipairs(getAnalogGuis(touchControlFrame)) do
+		bindAnalogLock(stickGui)
+	end
+
+	analogJanitor:Add(
+		touchControlFrame.DescendantAdded:Connect(function(desc: Instance)
+			if desc:IsA("GuiObject") and isAnalogName(desc.Name) then
+				bindAnalogLock(desc)
+			end
+		end),
+		"Disconnect"
+	)
 end
 
 local function applyJumpState(jumpButton: GuiObject?)
@@ -344,14 +469,129 @@ local function VibrationEffect(self: DynamicTouchButton)
 	button.HoverHapticEffect = hoverEffect
 end
 
-local function applySelectionBackground(btn: ImageButton, selected: boolean?)
-	if selected == true then
-		btn.Image = Types.background.selected
-		btn.PressedImage = Types.background.deselected
-	else
-		btn.Image = Types.background.deselected
-		btn.PressedImage = Types.background.selected
+local function safeColor(color: Color3?): Color3
+	return if typeof(color) == "Color3" then color else Color3.fromRGB(255, 255, 255)
+end
+
+local function deriveAutoColor(base: Color3): Color3
+	local factor = 0.55
+	return Color3.new(
+		math.clamp(base.R * factor, 0, 1),
+		math.clamp(base.G * factor, 0, 1),
+		math.clamp(base.B * factor, 0, 1)
+	)
+end
+
+local function getActiveColor(self: DynamicTouchButton): Color3
+	local base = safeColor(self.BackgroundColor)
+	if typeof(self.SelectedColor) == "Color3" then
+		return self.SelectedColor
 	end
+	if self.AutoColorButton then
+		return deriveAutoColor(base)
+	end
+	return base
+end
+
+local function restColor(self: DynamicTouchButton): Color3
+	local base = safeColor(self.BackgroundColor)
+	local selected = self.State and self.State.Selected
+	if selected == true then
+		return getActiveColor(self)
+	end
+	return base
+end
+
+local function holdPreviewColor(self: DynamicTouchButton): Color3
+	local base = safeColor(self.BackgroundColor)
+	local active = getActiveColor(self)
+	local selected = self.State and self.State.Selected
+
+	if type(selected) == "boolean" then
+		return if selected == false then active else base
+	end
+
+	return active
+end
+
+local function applySelectionBackground(btn: ImageButton, self: DynamicTouchButton)
+	local selected: boolean? = self.State and self.State.Selected
+	local mode = self.SelectedColorMode
+
+	btn.PressedImage = "rbxassetid://0"
+	btn.ImageColor3 = restColor(self)
+
+	if mode == "border" then
+		btn.Image = texturesModes.border
+	else
+		btn.Image = if selected == true then texturesModes.background else texturesModes.border
+	end
+end
+
+local function updateDescription(self: DynamicTouchButton)
+	if not self.State then
+		return
+	end
+
+	local btn: ImageButton = _WaitForButton(self)
+	local descState = self.DescriptionState
+	local desc = btn:FindFirstChild("Description") :: TextLabel?
+
+	if not descState or not descState.Enabled then
+		if desc then
+			desc.Visible = false
+		end
+		return
+	end
+
+	if not desc then
+		local newDesc = Instance.new("TextLabel")
+		newDesc.Name = "Description"
+		newDesc.Interactable = false
+		newDesc.BackgroundTransparency = 1
+		newDesc.ZIndex = 2
+		newDesc.TextWrapped = true
+		newDesc.TextScaled = true
+
+		local sizeConstraint = Instance.new("UITextSizeConstraint")
+		sizeConstraint.Name = "DescriptionSizeConstraint"
+		sizeConstraint.MinTextSize = 8
+		sizeConstraint.MaxTextSize = 18
+		sizeConstraint.Parent = newDesc
+
+		newDesc.Parent = btn
+		desc = newDesc
+	end
+
+	local alignY: Enum.TextYAlignment = descState.Align or Enum.TextYAlignment.Bottom
+	local padPx = math.max(2, math.round(btn.AbsoluteSize.Y * 0.04))
+
+	if alignY == Enum.TextYAlignment.Top then
+		desc.AnchorPoint = Vector2.new(0.5, 0)
+		desc.Position = UDim2.new(0.5, 0, 0, padPx)
+		desc.Size = UDim2.new(0.88, 0, 0.26, 0)
+	elseif alignY == Enum.TextYAlignment.Center then
+		desc.AnchorPoint = Vector2.new(0.5, 0.5)
+		desc.Position = UDim2.fromScale(0.5, 0.5)
+		desc.Size = UDim2.new(0.88, 0, 0.30, 0)
+	else
+		desc.AnchorPoint = Vector2.new(0.5, 1)
+		desc.Position = UDim2.new(0.5, 0, 1, -padPx)
+		desc.Size = UDim2.new(0.88, 0, 0.26, 0)
+	end
+
+	local constraint = desc:FindFirstChildOfClass("UITextSizeConstraint")
+	if constraint then
+		constraint.MaxTextSize = math.clamp(math.round(btn.AbsoluteSize.Y * 0.24), 10, 20)
+	end
+
+	desc.Visible = true
+	desc.Text = descState.Text
+	desc.TextColor3 = safeColor(descState.TextColor3)
+	desc.Font = descState.Font
+	desc.TextYAlignment = alignY
+	desc.TextXAlignment = Enum.TextXAlignment.Center
+	desc.TextStrokeTransparency = descState.TextStrokeTransparency
 end
 
 local function updateAppearance(self: DynamicTouchButton)
@@ -382,15 +622,18 @@ local function updateAppearance(self: DynamicTouchButton)
 
 	btn.Name = self.name
 	btn.Visible = self.State.Enabled
-	btn.ImageColor3 = self.BackgroundColor
 	btn.LayoutOrder = self.order
 	btn.Position = self.position
 	btn.ZIndex = self.ZIndex
 	btn.Parent = parentBtn
 
+	applySelectionBackground(btn, self)
+
 	image.Image = "rbxassetid://" .. tostring(self.imageID)
 	image.ImageTransparency = self.ImageTransparency
+	image.Size = if typeof(self.imgSize) == "number" then UDim2.fromScale(self.imgSize, self.imgSize) else self.imgSize
 
+	updateDescription(self)
 	VibrationEffect(self)
 end
 
@@ -412,9 +655,10 @@ local function btnAdd(self: DynamicTouchButton)
 	if not touchControlFrame or not jumpButton then
 		return
 	end
-
+		
 	hookNativeTouchControls(touchControlFrame)
 	applyJumpState(jumpButton)
+	applyAnalogState(touchControlFrame)
 	ensureAlignmentFrames(touchControlFrame, jumpButton)
 
 	local parentBtn = AlignmentsFrames[self.alignment]
@@ -427,7 +671,7 @@ local function btnAdd(self: DynamicTouchButton)
 	Button.LayoutOrder = self.order
 	Button.BackgroundTransparency = 1
 	Button.ImageTransparency = 0
-	Button.ImageColor3 = self.BackgroundColor
+	Button.ImageColor3 = safeColor(self.BackgroundColor)
 	Button.Position = self.position
 	Button.ZIndex = self.ZIndex
 	Button.Size = UDim2.new(
@@ -438,7 +682,7 @@ local function btnAdd(self: DynamicTouchButton)
 	)
 	Button.Parent = parentBtn
 
-	applySelectionBackground(Button, self.State.Selected)
+	applySelectionBackground(Button, self)
 	self.State.Button = Button
 
 	local ReferenceIMG: ImageLabel = Instance.new("ImageLabel", Button)
@@ -449,7 +693,9 @@ local function btnAdd(self: DynamicTouchButton)
 	ReferenceIMG.Image = "rbxassetid://" .. tostring(self.imageID)
 	ReferenceIMG.AnchorPoint = Vector2.new(0.5, 0.5)
 	ReferenceIMG.Position = UDim2.fromScale(0.5, 0.5)
-	ReferenceIMG.Size = UDim2.fromScale(0.7, 0.7)
+	ReferenceIMG.Size = if typeof(self.imgSize) == "number" then UDim2.fromScale(self.imgSize, self.imgSize) else self.imgSize
+
+	updateDescription(self)
 
 	local heldInput: InputObject? = nil
 	local heldJanitor = Janitor.new()
@@ -464,20 +710,36 @@ local function btnAdd(self: DynamicTouchButton)
 	end, true)
 
 	local function applyVisual(isHolding: boolean)
-		local btn = self.State and self.State.Button
+		local btn: ImageButton? = self.State and self.State.Button
 		if not btn then
 			return
 		end
 
 		local selected = self.State and self.State.Selected
+		local mode = self.SelectedColorMode
+
+		local Sh = self.ShadingSmoothness
+
+		btn.PressedImage = "rbxassetid://0"
 
 		if isHolding then
-			btn.Image = Types.background.selected
-			btn.PressedImage = Types.background.selected
-			ReferenceIMG.ImageColor3 = if selected then Color3.new(1, 1, 1) else Color3.new(0, 0, 0)
+			btn.ImageColor3 = holdPreviewColor(self)
+
+			if mode == "border" then
+				btn.Image = texturesModes.border
+			else
+				btn.Image = texturesModes.background
+			end
+
+			local nextSelected = if type(selected) == "boolean" then not selected else true
+			if self.AutoColorImage then
+				ReferenceIMG.ImageColor3 = if nextSelected then Color3.new(Sh, Sh, Sh) else Color3.new(1, 1, 1)
+			end
 		else
-			applySelectionBackground(btn, selected)
-			ReferenceIMG.ImageColor3 = if selected then Color3.new(0, 0, 0) else Color3.new(1, 1, 1)
+			applySelectionBackground(btn, self)
+			if self.AutoColorImage then
+				ReferenceIMG.ImageColor3 = if selected == true then Color3.new(Sh, Sh, Sh) else Color3.new(1, 1, 1)
+			end
 		end
 	end
 
@@ -504,10 +766,18 @@ local function btnAdd(self: DynamicTouchButton)
 			if not self.State or not self.State.Enabled then
 				return
 			end
+			if input.UserInputState ~= Enum.UserInputState.Begin then
+				return
+			end
 			if input.UserInputType ~= Enum.UserInputType.Touch and input.UserInputType ~= Enum.UserInputType.MouseButton1 then
 				return
 			end
-			if heldInput ~= nil or ActiveInputs[input] ~= nil or IgnoredInputs[input] then
+			if
+				heldInput ~= nil
+				or ActiveInputs[input] ~= nil
+				or IgnoredInputs[input]
+				or CameraDragInputs[input]
+			then
 				return
 			end
 
@@ -582,12 +852,117 @@ function DynamicTouchButton:setName(Name: string): DynamicTouchButton
 	return self
 end
 
+function DynamicTouchButton:setDescription(text: string): DynamicTouchButton
+	if type(text) ~= "string" then
+		error("The text must be a string")
+	end
+
+	if self.DescriptionState then
+		self.DescriptionState.Text = text
+		self.DescriptionState.Enabled = text ~= ""
+	end
+
+	SafeLog(self, "setDescription", "description changed")
+	updateAppearance(self)
+
+	return self
+end
+
+function DynamicTouchButton:setAlignDescription(align: Enum.TextYAlignment): DynamicTouchButton
+	if typeof(align) ~= "EnumItem" or align.EnumType ~= Enum.TextYAlignment then
+		error("The align must be a Enum.TextYAlignment")
+	end
+
+	if self.DescriptionState then
+		self.DescriptionState.Align = align
+	end
+
+	SafeLog(self, "setAlignDescription", "alignDescription changed")
+	updateAppearance(self)
+
+	return self
+end
+
+function DynamicTouchButton:setFontDescription(font: Enum.Font): DynamicTouchButton
+	if typeof(font) ~= "EnumItem" or font.EnumType ~= Enum.Font then
+		error("The font must be a Enum.Font")
+	end
+
+	if self.DescriptionState then
+		self.DescriptionState.Font = font
+	end
+
+	SafeLog(self, "setText", "text changed")
+	updateAppearance(self)
+
+	return self
+end
+
+function DynamicTouchButton:setDescriptionColor(color: Color3) : DynamicTouchButton
+	if typeof(color) ~= "Color3" then
+		error("The color must be a Color3")
+	end
+
+	self.DescriptionState.TextColor3 = color
+
+	SafeLog(self, "setDescriptionColor", "descriptionColor changed")
+	updateAppearance(self)
+
+	return self
+end
+
 function DynamicTouchButton:setImage(imageID: number): DynamicTouchButton
 	if type(imageID) ~= "number" then
 		error("The imageID must be a number")
 	end
 	self.imageID = imageID
 	SafeLog(self, "setImage", "image changed")
+	updateAppearance(self)
+	return self
+end
+
+function DynamicTouchButton:setImageSize(size: UDim2 | number): DynamicTouchButton
+	if type(size) ~= "number" and typeof(size) ~= "UDim2" then
+		error("The size must be a UDim2 or number")
+	end
+
+	self.imgSize = size
+	SafeLog(self, "setImageSize", "imageSize changed")
+	updateAppearance(self)
+
+	return self
+end
+function DynamicTouchButton:autoImageColor(enabled: boolean): DynamicTouchButton
+	if type(enabled) ~= "boolean" then
+		error("The enabled must be a boolean")
+	end
+
+	self.AutoColorImage = enabled
+
+	SafeLog(self, "setAutoColor", "autoColor changed")
+	updateAppearance(self)
+
+	return self
+end
+
+function DynamicTouchButton:autoButtonColor(enabled: boolean): DynamicTouchButton
+	if type(enabled) ~= "boolean" then
+		error("The enabled must be a boolean")
+	end
+
+	self.AutoColorButton = enabled
+	SafeLog(self, "autoColorButton", "autoColorButton changed")
+	updateAppearance(self)
+	return self
+end
+
+function DynamicTouchButton:imageShadingSmoothness(smoothness: number): DynamicTouchButton
+	if type(smoothness) ~= "number" then
+		error("The smoothness must be a number")
+	end
+	
+	self.ShadingSmoothness = math.clamp(smoothness, 0, 1)
+	SafeLog(self, "setshadingSmoothness", "shadingSmoothness changed")
 	updateAppearance(self)
 	return self
 end
@@ -612,6 +987,35 @@ function DynamicTouchButton:setBackgroundColor(Color: Color3): DynamicTouchButto
 	return self
 end
 
+function DynamicTouchButton:buttonColorMode(mode: string): DynamicTouchButton
+	if type(mode) ~= "string" then
+		error("The mode must be a string")
+	end
+
+	local normalized = mode:lower()
+	if normalized ~= "background" and normalized ~= "border" then
+		error("The mode must be 'background' or 'border'")
+	end
+
+	self.SelectedColorMode = normalized
+	SafeLog(self, "setColorMode", "colorMode changed")
+	updateAppearance(self)
+	return self
+end
+
+function DynamicTouchButton:setActivationColor(color: Color3): DynamicTouchButton
+	if typeof(color) ~= "Color3" then
+		error("The color must be a Color3")
+	end
+
+	self.SelectedColor = color
+
+	SafeLog(self, "setActivationColor", "activationColor changed")
+	updateAppearance(self)
+
+	return self
+end
+
 function DynamicTouchButton:setOrder(order: number): DynamicTouchButton
 	if type(order) ~= "number" then
 		error("The order must be a number")
@@ -627,11 +1031,12 @@ function DynamicTouchButton:setZIndex(zIndex: number): DynamicTouchButton
 		error("The zIndex must be a number")
 	end
 	self.ZIndex = zIndex
+	SafeLog(self, "setZIndex", "zIndex changed")
 	updateAppearance(self)
 	return self
 end
 
-function DynamicTouchButton:setAlign(align: AlignmentType): DynamicTouchButton
+function DynamicTouchButton:setAlignButton(align: AlignmentType): DynamicTouchButton
 	if not AlignmentsFrames[align] then
 		error(`Invalid or not initialized alignment: {align}`)
 	end
@@ -666,6 +1071,7 @@ function DynamicTouchButton:setPosition(position: UDim2): DynamicTouchButton
 	end
 
 	self.position = finalPos
+	SafeLog(self, "setPosition", "position changed")
 	updateAppearance(self)
 	return self
 end
@@ -711,6 +1117,7 @@ function DynamicTouchButton:setVibration(
 		PressHapticEffect = PressHapticEffect,
 		HoverHapticEffect = HoverHapticEffect,
 	}
+	SafeLog(self, "setVibration", "vibration changed")
 	return self
 end
 
@@ -733,7 +1140,7 @@ function DynamicTouchButton:getSize(): number
 end
 
 function DynamicTouchButton:isEnabled(): boolean
-	return self.State.Enabled
+	return if self.State then self.State.Enabled else false
 end
 
 -- EVENTS
@@ -821,6 +1228,37 @@ function DynamicTouchButton.jumpButtonActive(enabled: boolean): ()
 	applyJumpState(jumpButton)
 end
 
+function DynamicTouchButton.analogStickEnabled(enabled: boolean): ()
+	if type(enabled) ~= "boolean" then
+		error("The enabled must be a boolean")
+	end
+
+	analogEnabled = enabled
+	local touchControlFrame = getTouchContext(true)
+	applyAnalogState(touchControlFrame)
+end
+
+function DynamicTouchButton.setAllEnabled(enabled: boolean): ()
+	if type(enabled) ~= "boolean" then
+		error("The enabled must be a boolean")
+	end
+
+	DynamicTouchButton.DynamicButtonsEnabled(enabled)
+
+	local customFrame = AlignmentsFrames.Custom
+	if customFrame then
+		customFrame.Visible = enabled
+	end
+
+	DynamicTouchButton.jumpButtonActive(enabled)
+	DynamicTouchButton.analogStickEnabled(enabled)
+end
+
+function DynamicTouchButton.getButtons(): { DynamicTouchButton }
+	return GlobalButtons
+end
+
+
 function DynamicTouchButton.get(Name: string): DynamicTouchButton?
 	for _, btn in pairs(GlobalButtons) do
 		if btn.name == Name then
@@ -845,6 +1283,7 @@ function DynamicTouchButton.new(): DynamicTouchButton?
 	self.name = ""
 	self.imageID = 0
 	self.size = 100
+	self.imgSize = 0.7
 	self.position = UDim2.new(0, 0, 0, 0)
 
 	self._clickedCallback = Signal.new()
@@ -853,17 +1292,34 @@ function DynamicTouchButton.new(): DynamicTouchButton?
 
 	self.btnJanitor = nil
 
+	self.AutoColorImage = true
+	self.AutoColorButton = true
+	self.ShadingSmoothness = 0
+
 	self.ImageTransparency = 0.5
 	self.BackgroundColor = Color3.fromRGB(255, 255, 255)
+
+	self.SelectedColorMode = "background"
+	self.SelectedColor = nil
 
 	self.order = 1
 	self.ZIndex = 1
 	self.alignment = "JumpAbove"
 
 	self.Vibration = nil
-	
+
 	self.limitPositionEnabled = false
-	
+
+	self.DescriptionState = {
+		Enabled = false,
+		Text = "",
+		TextColor3 = Color3.new(1, 1, 1),
+		Font = Enum.Font.Roboto,
+		TextSize = 14,
+		TextStrokeTransparency = 0.5,
+		Align = Enum.TextYAlignment.Bottom,
+	}
+
 	self.State = {
 		resetDetect = nil,
 		Button = nil,
