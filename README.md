@@ -202,5 +202,5 @@ Next, open `TouchGuiButtons.rbxlx` in Roblox Studio and start the Rojo server:
 rojo serve
 ```
 
-**Download the ready-to-use model:** 
+**Download the ready-to-use package:** 
 [DynamicTouchButton.rbxm](./DynamicTouchButton.rbxm)
